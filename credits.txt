@@ -1,0 +1,18 @@
+LiveLens Studio · 本地资源与使用说明
+
+演示图来自 Unsplash，已缩放并加入交互式编辑示例。动图示例由第一张静态图制成，不是相机直出的实况。演示图片只用于体验编辑流程。实际处理请选取有权使用的文件。
+https://unsplash.com/license
+https://images.unsplash.com/photo-1470770841072-f978cf4d019e
+https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e
+https://images.unsplash.com/photo-1516483638261-f4dbaf036963
+https://images.unsplash.com/photo-1502602898657-3e91760cbb34
+
+界面图标来自 Lucide 0.468.0，地图使用 Leaflet 1.9.4。
+离线海岸线来自 Natural Earth 1:50m，经 world-atlas 2.0.2 整理，使用 topojson-client 3.1.0 解析。
+经纬度对应的时区使用 tz-lookup 6.1.25 与浏览器 Intl 数据。坐标及自动时区仅供参考。
+随附开源软件许可见 vendor 文件夹。
+https://www.naturalearthdata.com/about/terms-of-use/
+交互式在线搜索和在线街道图使用 OpenStreetMap 数据。
+© OpenStreetMap contributors · https://www.openstreetmap.org/copyright
+用户照片不上传。仅点选在线功能才会向外部服务发送地址查询词或地图视野的图块请求。
+

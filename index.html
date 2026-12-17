@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101113">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="description" content="在本机编辑照片和实况照片的镜头、曝光、拍摄地点与时间。无需注册，照片不上传。">
+<title>LiveLens Studio · 实况镜头工作台</title>
+<link rel="icon" href="./mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./vendor/leaflet.css">
+<link rel="stylesheet" href="./style.css">
+<script defer src="./icons.js"></script>
+<script defer src="./binary.js"></script>
+<script defer src="./gear.js"></script>
+<script defer src="./places.js"></script>
+<script defer src="./vendor/tz.js"></script>
+<script defer src="./vendor/leaflet.js"></script>
+<script defer src="./vendor/topojson-client.min.js"></script>
+<script defer src="./world.js"></script>
+<script defer src="./app.js"></script>
+<script defer src="./demo.js"></script>
+</head>
+<body>
+<header class="mast"><div class="wrap mast-inner">
+  <div class="logo"><img src="./mark.svg" alt="" width="35" height="35"><b>LiveLens <span>Studio</span></b></div>
+  <div class="divider brandline"></div><h1>实况镜头工作台</h1>
+  <div class="spacer"></div>
+  <div class="privacy"><i data-i="shield-check"></i>仅本地处理</div>
+  <div class="divider"></div>
+  <button id="guide" class="flat" aria-label="使用指南"><i data-i="book-open"></i><span>使用指南</span></button>
+  <button id="theme" class="theme iconbtn" title="切换亮色模式" aria-label="切换主题"><i data-i="sun"></i></button>
+</div></header>
+<main class="wrap workspace">
+  <section class="viewer" aria-label="照片与实况预览">
+    <div class="toolbar">
+      <h2>照片队列 <span id="counter" class="count">0</span></h2><span id="importTip">拖入同名 JPG 与 MOV 可自动配对</span>
+      <div class="spacer"></div>
+      <button class="flat muted" id="clear"><i data-i="trash-2"></i>清空</button>
+      <button class="import" id="import"><i data-i="plus"></i>导入照片</button>
+    </div>
+    <div id="strip" class="strip" aria-label="照片队列"></div>
+    <div id="stage" class="stage">
+      <div id="empty" class="empty" hidden>
+        <span class="empty-icon"><i data-i="image-plus"></i></span>
+        <h2>把照片拖到这里</h2><p>可同时选择同名的 JPG 和 MOV，自动配对实况</p>
+        <button id="start" class="primary"><i data-i="plus"></i>选择照片与视频</button>
+        <small>JPG / JPEG / PNG / WebP / MOV</small>
+        <button class="text" id="again">使用示例照片</button>
+      </div>
+      <div id="media">
+        <img id="cover" alt="选中的照片预览" draggable="false">
+        <video id="movie" playsinline muted preload="metadata" disablepictureinpicture hidden></video>
+        <canvas id="frames" width="540" height="360" aria-hidden="true" hidden></canvas><div class="shade"></div>
+        <div class="over top">
+          <button id="live" class="photo-badge" title="播放实况"><i data-i="live"></i>LIVE</button>
+          <span id="sampleTag">示例</span>
+          <div class="spacer"></div>
+          <button class="glass" id="full" aria-label="放大预览" title="放大预览"><i data-i="expand"></i></button>
+        </div>
+        <div class="over controls" id="controls">
+          <button id="play" aria-label="播放或暂停实况"><i data-i="play"></i></button>
+          <span id="elapsed">0:00</span><input type="range" min="0" max="1" value="0" step="0.001" id="seek" aria-label="播放进度">
+          <span id="duration">0:00</span>
+          <button id="sound" aria-label="开关声音" title="开关声音"><i data-i="volume-x"></i></button>
+        </div>
+      </div>
+    </div>
+    <div id="meta" class="metabox">
+      <div class="fileline">
+        <span id="filename"></span><span id="dims"></span><div class="spacer"></div>
+        <button class="flat" id="pair"><i data-i="link-2"></i><span>实况配对</span></button>
+        <button class="flat" id="details"><i data-i="info"></i><span>原片信息</span></button>
+      </div>
+      <div id="original"></div>
+    </div>
+    <div id="pendingBar" hidden></div>
+  </section>
+  <section class="panel" aria-label="参数编辑">
+    <div class="panel-title"><h2><i data-i="sliders-horizontal"></i>参数编辑</h2><div class="spacer"></div>
+      <button id="reset" class="flat muted"><i data-i="rotate-ccw"></i>重置</button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="编辑类别">
+      <button id="tab-gear" role="tab" aria-selected="true" data-tab="gear"><i data-i="camera"></i>设备与镜头</button>
+      <button id="tab-exposure" role="tab" aria-selected="false" data-tab="exposure"><i data-i="aperture"></i>曝光参数</button>
+      <button id="tab-location" role="tab" aria-selected="false" data-tab="location"><i data-i="map-pin"></i>地点与时间</button>
+    </div>
+    <div class="editor">
+      <section id="gear" role="tabpanel" aria-labelledby="tab-gear">
+        <div class="rowlabel"><label for="gearSelect">设备预设</label><button class="text small" id="custom"><i data-i="square-pen"></i>自定义</button></div>
+        <button id="gearSelect" class="picker" aria-haspopup="dialog"></button>
+        <div class="rowlabel"><span>镜头选择</span><button class="flat opt" id="optics"><small id="lensHint"></small><i data-i="settings-2"></i></button></div>
+        <div id="lenses" class="lenses"></div>
+        <div class="fields two">
+          <label>设备厂商<input data-key="make" maxlength="80" autocomplete="off"></label>
+          <label>设备型号<input data-key="model" maxlength="120" autocomplete="off"></label>
+          <label>系统 / 固件版本<input data-key="software" maxlength="96" autocomplete="off"></label>
+          <label>镜头厂商<input data-key="lensMake" maxlength="90" autocomplete="off"></label>
+          <label class="span">镜头名称<input data-key="lens" maxlength="200" autocomplete="off"></label>
+        </div>
+        <div class="fields three">
+          <label>物理焦距<span class="unit"><input type="number" step="any" min="0.01" inputmode="decimal" data-key="focal"><b>mm</b></span></label>
+          <label>等效焦距<span class="unit"><input type="number" step="1" min="1" inputmode="numeric" data-key="eq"><b>mm</b></span></label>
+          <label>光圈<span class="unit before"><b>ƒ /</b><input type="number" step="any" inputmode="decimal" min="0.1" data-key="f"></span></label>
+        </div>
+      </section>
+      <section id="exposure" role="tabpanel" aria-labelledby="tab-exposure" hidden>
+        <div class="rowlabel">智能曝光 <small>点击套用，再手动微调</small></div>
+        <div id="scenes" class="scenes"></div>
+        <div class="fields two">
+          <label>快门速度<span class="unit"><input data-key="shutter" placeholder="1/250" maxlength="18"><b>s</b></span></label>
+          <label>感光度 ISO<input type="number" data-key="iso" min="1" max="1024000" inputmode="numeric"></label>
+          <label>曝光补偿<span class="unit"><input type="number" data-key="ev" min="-10" max="10" step="0.1" inputmode="decimal"><b>EV</b></span></label>
+          <label>白平衡<select data-key="wb"><option value="0">自动</option><option value="1">手动</option></select></label>
+          <label class="span">闪光灯<select data-key="flash"><option value="16">关闭 · 未闪光</option><option value="0">未触发</option><option value="1">已闪光</option><option value="9">强制闪光</option><option value="24">自动 · 未闪光</option><option value="25">自动 · 已闪光</option><option value="32">无闪光功能</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" data-key="vary">批量应用时轻微浮动 ISO 和快门</label>
+        <p class="tip">只编辑照片信息，画面亮度和色彩保持原样。</p>
+      </section>
+      <section id="location" role="tabpanel" aria-labelledby="tab-location" hidden>
+        <div class="rowlabel">拍摄地点 <button class="text small" id="eraseGPS"><i data-i="map-pin-off"></i>清除 GPS</button></div>
+        <button id="choosePlace" class="picker compact"><i data-i="search"></i><span id="placeName">搜索地点</span><i data-i="chevron-right"></i></button>
+        <div class="fields two coords">
+          <label>纬度 · 南纬填负数<input type="number" data-key="lat" min="-90" max="90" step="any" placeholder="−90 ~ 90"></label>
+          <label>经度 · 西经填负数<input type="number" data-key="lon" min="-180" max="180" step="any" placeholder="−180 ~ 180"></label>
+        </div>
+        <button class="outline mapbtn" id="mapOpen"><i data-i="map"></i>在地图上选点<i data-i="arrow-up-right"></i></button>
+        <div class="line"></div>
+        <div class="rowlabel">拍摄时间 <small id="zoneName"></small></div>
+        <div id="modes" class="modes"><button data-time="keep">保留原时间</button><button data-time="now">当前时间</button><button data-time="custom">自定义</button></div>
+        <div class="fields when">
+          <label>日期与时间<input type="datetime-local" data-key="date" step="1" min="1904-01-01T00:00" max="9999-12-31T23:59:59"></label>
+          <label>时区偏移<select data-key="zone" id="zone"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" data-key="stagger">批量导出时每张递增 1–5 分钟</label>
+        <p class="tip" id="timeTip"></p>
+      </section>
+    </div>
+    <div class="footbar">
+      <label class="check" title="勾选后还会清理私有扩展块与部分原始设置。说明、作者和备注始终不会写入新文件。"><input type="checkbox" data-key="clean" checked>清理杂项元数据，移除说明、作者和备注</label>
+      <div class="actions">
+        <button class="outline" id="apply"><i data-i="copy"></i>应用到全部</button>
+        <button class="primary" id="export"><i data-i="download"></i><span>导出照片</span></button>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><span><i data-i="lock-keyhole"></i>照片仅在此设备上处理</span><button class="flat" id="phoneGuide"><i data-i="smartphone"></i>保存到 iPhone 指南<i data-i="chevron-right"></i></button></footer>
+<input id="files" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.mov,image/jpeg,image/png,image/webp,video/quicktime" hidden>
+<input id="videoFile" type="file" accept=".mov,video/quicktime" hidden>
+<div id="drop" hidden><i data-i="image-plus"></i>松开以导入照片与 MOV</div>
+<dialog id="dialog" aria-labelledby="dlgTitle"><div class="modalHead"><h2 id="dlgTitle"></h2><button id="close" class="iconbtn" aria-label="关闭"><i data-i="x"></i></button></div><div id="dlgBody"></div></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="busy" hidden><div><i data-i="loader-circle"></i><span>正在处理</span><button class="flat" id="cancelJob">取消</button></div></div>
+<noscript>需要在浏览器启用 JavaScript 才能处理本地照片。</noscript>
+</body>
+</html>
