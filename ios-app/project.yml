@@ -1,0 +1,65 @@
+name: LiveLensStudio
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    LIVELENS_BUNDLE_ID: io.github.ghamarporrahimy.livelens
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  LiveLensStudio:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+      - path: WebDist
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: LiveLensStudio
+        PRODUCT_BUNDLE_IDENTIFIER: "$(LIVELENS_BUNDLE_ID)"
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+  LiveLensStudioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/WorkbenchTests.swift
+      - path: Tests/fixture.heic
+        buildPhase: resources
+    dependencies:
+      - target: LiveLensStudio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(LIVELENS_BUNDLE_ID).tests"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LiveLensStudio.app/LiveLensStudio"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  LiveLensStudio:
+    build:
+      targets:
+        LiveLensStudio: all
+        LiveLensStudioTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LiveLensStudioTests
+    run:
+      config: Debug
+    archive:
+      config: Release

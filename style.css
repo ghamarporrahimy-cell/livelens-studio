@@ -268,3 +268,35 @@ body:has(dialog[open]){overflow:hidden}
 #importTip{font-size:12px;color:var(--dim)}
 @media(max-width:1060px){#importTip{display:none}}
 
+.native .mast{padding-top:env(safe-area-inset-top)}
+.native .large .top{top:calc(12px + env(safe-area-inset-top))}
+.native dialog{max-height:min(90dvh,calc(100dvh - 2 * env(safe-area-inset-top) - 18px))}
+.native .toolbar{gap:10px}
+.native .toolbar h2{flex-shrink:0}
+.native #importTip{display:none}
+.native #fromFiles{color:var(--accent);min-height:40px;flex:none}
+.native .export-ok{margin-bottom:0}
+.native .album-actions button{white-space:normal;padding:9px 6px;min-height:49px}
+.native #saveAlbum{font-size:15px}
+.native #saveAllAlbum{color:var(--accent);background:var(--warm);border-color:transparent}
+.backup-label{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);margin-top:20px}
+.backup-label::after{content:"";height:1px;background:var(--line);flex:1}
+.backup-label+.dialogbuttons{margin-top:10px}
+.native #busy>div{max-width:94%;font-variant-numeric:tabular-nums}
+.native #toast{bottom:calc(90px + env(safe-area-inset-bottom))}
+@media(max-width:425px){
+ .native .toolbar{gap:8px}
+ .native .toolbar .flat{gap:4px}
+ .native #fromFiles svg{display:none}
+ .native .toolbar .import{padding:0 9px}
+}
+@media(max-width:380px){
+ .native .toolbar{gap:5px}
+ .native .toolbar h2{gap:4px;font-size:15px}
+ .native .toolbar .import{padding:0 7px;gap:3px}
+ .native #clear{font-size:0;gap:0;width:24px}
+ .native #saveAlbum{font-size:14px}
+ .native #busy>div{font-size:13px;gap:8px;padding:14px}
+ .dialogbuttons button{padding:0 4px;gap:4px}
+}
+

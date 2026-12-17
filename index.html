@@ -18,6 +18,7 @@
 <script defer src="./vendor/leaflet.js"></script>
 <script defer src="./vendor/topojson-client.min.js"></script>
 <script defer src="./world.js"></script>
+<script defer src="./native.js"></script>
 <script defer src="./app.js"></script>
 <script defer src="./demo.js"></script>
 </head>
@@ -37,6 +38,7 @@
       <h2>照片队列 <span id="counter" class="count">0</span></h2><span id="importTip">拖入同名 JPG 与 MOV 可自动配对</span>
       <div class="spacer"></div>
       <button class="flat muted" id="clear"><i data-i="trash-2"></i>清空</button>
+      <button class="flat" id="fromFiles" aria-label="从文件导入" hidden><i data-i="folder-open"></i><span>从文件导入</span></button>
       <button class="import" id="import"><i data-i="plus"></i>导入照片</button>
     </div>
     <div id="strip" class="strip" aria-label="照片队列"></div>
@@ -151,7 +153,7 @@
 <div id="drop" hidden><i data-i="image-plus"></i>松开以导入照片与 MOV</div>
 <dialog id="dialog" aria-labelledby="dlgTitle"><div class="modalHead"><h2 id="dlgTitle"></h2><button id="close" class="iconbtn" aria-label="关闭"><i data-i="x"></i></button></div><div id="dlgBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
-<div id="busy" hidden><div><i data-i="loader-circle"></i><span>正在处理</span><button class="flat" id="cancelJob">取消</button></div></div>
+<div id="busy" hidden><div><i data-i="loader-circle"></i><span role="status" aria-live="polite">正在处理</span><button class="flat" id="cancelJob">取消</button></div></div>
 <noscript>需要在浏览器启用 JavaScript 才能处理本地照片。</noscript>
 </body>
 </html>

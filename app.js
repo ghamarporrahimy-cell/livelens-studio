@@ -2,6 +2,7 @@
 (function(){
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s)),B=LiveBinary;
+const native=window.LiveLensIO;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=n=>'<svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[n]||'')+'</svg>';
 const txt=(s,v)=>$(s).textContent=v,html=(s,v)=>$(s).innerHTML=v,hide=(s,v=true)=>$(s).hidden=v;
@@ -47,7 +48,7 @@ async function job(label,work){
   const delay=setTimeout(()=>{if(inJob&&id===jobNumber)hide('#busy',false)},220);status(label);
   try{await work();}
   catch(err){message(abort?'已取消':'无法完成处理',err.message||String(err));}
-  finally{inJob=false;clearTimeout(delay);hide('#busy');abort=false;}
+  finally{inJob=false;clearTimeout(delay);hide('#busy');hide('#cancelJob',false);abort=false;}
 }
 on('#cancelJob',()=>{abort=true;txt('#busy span','正在停止…')});
 function offsetFromMinutes(m){return (m<0?'-':'+')+pad(Math.floor(Math.abs(m)/60))+':'+pad(Math.abs(m)%60);}
@@ -116,17 +117,17 @@ async function convert(file){
 async function readPhoto(file,demo=false,geo){
   const jpg=await convert(file),m=B.jpeg(await B.asBytes(jpg));
   delete m.segments;
-  const url=URL.createObjectURL(jpg);
+  const url=jpg.url||URL.createObjectURL(jpg);
   try{
     const bitmap=new Image();bitmap.src=url;await bitmap.decode();
-  }catch(_){URL.revokeObjectURL(url);throw new Error('图片无法解码');}
+  }catch(_){if(!jpg.url)URL.revokeObjectURL(url);throw new Error('图片无法解码');}
   const cfg=defaultConfig(m);if(demo)cfg.place=PLACES[geo].name;
   return {name:stem(file.name),original:file.name,jpg,m,url,cfg,demo,initialPlace:cfg.place,marker:null,clip:null,converted:jpg!==file};
 }
 async function readClip(file,demo=false){
   const {id,seconds,still,metadata}=await B.movie(file);
-  const blob=file.slice(0,file.size,video.canPlayType('video/quicktime')?'video/quicktime':'video/mp4');
-  return {file,name:stem(file.name),url:URL.createObjectURL(blob),id,seconds,still,metadata,demo};
+  const url=file.url||URL.createObjectURL(file.slice(0,file.size,video.canPlayType('video/quicktime')?'video/quicktime':'video/mp4'));
+  return {file,name:stem(file.name),url,id,seconds,still,metadata,demo};
 }
 function attach(p,c){
   p.clip=c;p.marker=null;
@@ -144,7 +145,12 @@ function bindNames(){
     if(photo)attach(photo,c);return !photo;
   });
 }
-function release(p){URL.revokeObjectURL(p.url);if(p.clip)URL.revokeObjectURL(p.clip.url);}
+function release(p){
+ const mediaURL=p.file?.url||p.jpg?.url;
+ if(mediaURL)native.release(mediaURL);
+ if(p.url!==mediaURL)URL.revokeObjectURL(p.url);
+ if(p.clip)release(p.clip);
+}
 function resetQueue(){
   video.pause();photos.forEach(release);pending.forEach(release);photos=[];pending=[];selected=0;
 }
@@ -164,7 +170,7 @@ async function ingest(files,forcePair=false){
     status('正在匹配实况');
   }catch(e){pics.forEach(release);clips.forEach(release);throw e;}
   if(forcePair&&target&&clips.length){
-    if(target.clip)URL.revokeObjectURL(target.clip.url);attach(target,clips.shift());
+    if(target.clip)release(target.clip);attach(target,clips.shift());
   }else if(pics.length||clips.length){
     if(photos.some(p=>p.demo))resetQueue();
     if(pics.length)selected=photos.length;
@@ -195,7 +201,51 @@ async function samples(){
     photos=entries;selected=0;draw();
   }catch(_){entries.forEach(release);draw();}
 }
-for(const id of ['#import','#start'])on(id,()=>$('#files').click());
+function pickAlbum(){
+ job('正在读取系统相册…',async()=>{
+   hide('#cancelJob');
+   const {items=[],errors=[]}=await native.pick();
+   if(!items.length&&!errors.length)return;
+   const loaded=[];
+   for(const [i,item] of items.entries()){
+     const {jpgUrl,jpgSize,movUrl,movSize,isLive,originalFormat}=item;
+     const base=stem(item.name)||'IMG_'+(i+1);
+     status('正在导入 '+(i+1)+' / '+items.length);
+     try{
+       const p=await readPhoto(native.source(jpgUrl,jpgSize,base+'.JPG','image/jpeg'));
+       p.converted=!/^JPE?G$/i.test(originalFormat);
+       if(isLive||movUrl){
+         const clip=await readClip(native.source(movUrl,movSize,base+'.MOV','video/quicktime'));
+         attach(p,clip);
+       }
+       loaded.push(p);
+     }catch(e){
+       if(jpgUrl)native.release(jpgUrl);
+       if(movUrl)native.release(movUrl);
+       errors.push(item.name+' · '+e.message);
+     }
+   }
+   if(loaded.length){
+     if(photos.some(p=>p.demo))resetQueue();
+     selected=photos.length;
+     photos.push(...loaded);
+     draw();
+   }
+   if(errors.length)message('已导入 '+loaded.length+' 张，'+errors.length+' 张未导入',errors.slice(0,4).join('。'));
+   else flash('已导入 '+loaded.length+' 张照片，其中 '+loaded.filter(p=>p.clip).length+' 张实况');
+ });
+}
+const pickPhotos=native?pickAlbum:()=>$('#files').click();
+if(native){
+ document.documentElement.classList.add('native');
+ hide('#fromFiles',false);
+ on('#fromFiles',()=>$('#files').click());
+ txt('#empty h2','从系统相册导入');
+ txt('#empty p','可多选实况和普通照片，也可从文件导入 JPG 与 MOV。');
+ html('#start',icon('plus')+'导入照片');
+ txt('#empty small','实况照片 / HEIC / JPG');
+}
+for(const id of ['#import','#start'])on(id,pickPhotos);
 on('#again',samples);
 $('#files').onchange=e=>{const files=[...e.target.files];e.target.value='';ingest(files)};
 $('#videoFile').onchange=e=>{const files=[...e.target.files];e.target.value='';if(files.length){close();ingest(files,true)}};
@@ -247,7 +297,7 @@ function draw(){
  hide('#again',!!pending.length);hide('#sampleTag',!p?.demo);
  html('#strip',photos.length?photos.map((it,i)=>'<div class="tile '+(i===selected?'current':'')+'"><button class="choose" data-choose="'+i+'" title="'+esc(it.original)+'" aria-label="选择 '+esc(it.original)+'"><img alt="" loading="lazy" src="'+it.url+'">'+(it.clip?'<span class="live-dot">'+icon('live')+'</span>':'')+'</button><button class="delete" title="移除" aria-label="移除 '+esc(it.original)+'" data-delete="'+i+'">'+icon('x')+'</button></div>').join('')+'<button class="add-tile" title="添加照片" aria-label="添加照片">'+icon('plus')+'</button>':'');
  if(photos.length){
-   on('.add-tile',()=>$('#files').click());
+   on('.add-tile',pickPhotos);
    const it=$('.tile.current'),bar=$('#strip');
    const a=it.getBoundingClientRect(),b=bar.getBoundingClientRect();
    if(a.right>b.right)bar.scrollLeft+=a.right-b.right+3;else if(a.left<b.left)bar.scrollLeft+=a.left-b.left-3;
@@ -313,6 +363,16 @@ function examplePlayback(){
 }
 function play(force=false){
  if(!current()?.clip)return;
+ const c=current().clip;
+ if(video.error&&c.file.url&&c.url===c.file.url){
+   if(c.loading)return;
+   c.loading=true;
+   native.preview(c.file).then(url=>{
+     if(current()?.clip!==c){URL.revokeObjectURL(url);return;}
+     c.url=url;video.src=url;play(true);
+   }).catch(e=>flash(e.message)).finally(()=>{c.loading=false});
+   return;
+ }
  if(video.error&&current().clip.demo){examplePlayback();return;}
  if(video.paused||force){
   if(video.ended)video.currentTime=0;
@@ -621,19 +681,25 @@ function finalConfig(p,now,add=0){
  return c;
 }
 function safeName(name){
- return name.normalize().replace(/[\x00-\x1f<>:"/\\|?*\u202e]/g,'_').replace(/^\.+|\.+$/g,'').trim().slice(0,124)||'IMG_0001';
+ const clean=name.normalize().replace(/[\x00-\x1f<>:"/\\|?*\u202e]/g,'_').trim().replace(/^\.+|\.+$/g,'').trim();
+ const chars=Array.from(clean).slice(0,124);
+ if(native){
+   const encoder=new TextEncoder();
+   while(encoder.encode(chars.join('')).length>224)chars.pop();
+ }
+ return chars.join('')||'IMG_0001';
 }
 async function produce(p,cfg,name){
  const id=p.clip?B.uuid():null;
  const jpg=await B.editJpeg(p.jpg,cfg,id);
  const check=B.jpeg(await B.asBytes(jpg));
  if(check.width!==p.m.width||check.height!==p.m.height||(id&&id!==check.id)||check.model!==cfg.model||check.lens!==cfg.lens)throw Error('JPEG 参数复核失败，请检查输入。');
- const arr=[new File([jpg],name+'.JPG',{type:'image/jpeg'})];
+ const arr=[native?native.named(jpg,name+'.JPG'):new File([jpg],name+'.JPG',{type:'image/jpeg'})];
  if(p.clip){
    const mov=await B.editMovie(p.clip.file,cfg,id,p.marker);
    const verify=await B.movie(mov);
    if(!verify.still||verify.id!==id||verify.metadata.model!==cfg.model)throw Error('视频没有通过实况配对复核');
-   arr.push(new File([mov],name+'.MOV',{type:'video/quicktime'}));
+   arr.push(native?native.named(mov,name+'.MOV'):new File([mov],name+'.MOV',{type:'video/quicktime'}));
  }
  return arr;
 }
@@ -653,6 +719,7 @@ async function save(file){
  download(file);
 }
 function downloadZip(out,name,all){
+ if(native)return shareNative(native.named(out,name+'.zip'));
  const zipped=new File([out],name+'.zip',{type:'application/zip'});
  if(all){
   open('批量导出已就绪','<p class="explain">'+photos.length+' 张照片与 '+photos.filter(p=>p.clip).length+' 段实况视频已打包，共 '+size(out)+'。同名文件已按组保留。</p><button id="saveZip" class="primary wide">'+icon('file-archive')+'下载 ZIP</button><button class="flat wide" id="zipGuide">查看 iPhone 导入指南</button>');
@@ -675,33 +742,113 @@ function bulk(){
     await wait();
   }
   const pack=await B.zip(output,(j,n)=>status('校验并打包 '+j+' / '+n));
-  downloadZip(pack,'LiveLens_'+photos.length,true);
+  await downloadZip(pack,'LiveLens_'+photos.length,true);
  });
+}
+async function shareNative(file){
+ const label='正在准备文件';
+ const reply=await native.transfer([file],(n,total)=>status(label+' · '+Math.floor(n*100/total)+'%'),()=>{
+   status('请选择备份位置');hide('#cancelJob');
+ },true);
+ if(reply.completed)flash('文件已分享');
+}
+function backup(work){
+ close();
+ job('正在准备备份',async()=>{hide('#busy',false);await shareNative(await work())});
+}
+function saveAlbum(all,prepared,source){
+ const selectedPhotos=all?[...photos]:[current()];
+ const stagger=all&&conf().stagger;
+ close();
+ job('正在准备保存',async()=>{
+   hide('#busy',false);
+   const now=new Date(),n=selectedPhotos.length;
+   let minutes=0,done=0;
+   // Check every configuration before creating the first library asset.
+   const configs=selectedPhotos.map((p,i)=>{
+     if(i&&stagger)minutes+=1+Math.floor(Math.random()*5);
+     try{return all?finalConfig(p,now,minutes):source;}
+     catch(e){throw Error(p.original+' · '+e.message)}
+   });
+   for(const [i,p] of selectedPhotos.entries()){
+     const label='正在写入相册 '+(i+1)+' / '+n;
+     const cfg=configs[i];
+     hide('#cancelJob',false);
+     try{
+       status(label+'…');
+       const files=all?await produce(p,cfg,safeName(p.name)):prepared;
+       await native.transfer(files,(sent,total)=>status(label+' · '+Math.floor(sent*100/total)+'%'),()=>{
+         status(label+'…');hide('#cancelJob');
+       },false,{
+         creationDate:cfg.date?cfg.date+cfg.zone:null,
+         latitude:cfg.lat,longitude:cfg.lon
+       });
+       done++;
+     }catch(e){
+       throw Error((all?'已保存 '+done+' / '+n+' 张，停止于 '+p.original+'。':'')+e.message);
+     }
+   }
+   flash(all?'已将 '+n+' 张照片保存到系统相册，其中 '+selectedPhotos.filter(p=>p.clip).length+' 张实况。':
+     (prepared.length===2?'已作为实况照片保存到系统相册！':'已保存到系统相册！'),5000);
+ });
+}
+function nativeExport(files){
+ const [jpg,mov]=files;
+ const button=(id,style,symbol,text)=>'<button id="'+id+'" class="'+style+'">'+icon(symbol)+text+'</button>';
+ const batch=photos.length>1;
+ const summary=(batch&&conf().stagger?'按队列逐张增加 1–5 分钟。':'')+(pending.length?'未绑定的 '+pending.length+' 段视频不会保存。':'');
+ const main=button('saveAlbum','primary wide',mov?'live':'image',mov?'一键保存到相册（真 LIVE 实况）':'保存到相册');
+ const group=batch?button('saveAllAlbum','outline wide','files','一键批量保存到相册（全部 '+photos.length+' 张）'):'';
+ const copies=button('saveJpg','outline','image','照片 .JPG')+(mov?button('saveMov','outline','film','动态 .MOV'):'');
+ return '<div class="album-actions">'+main+group+'</div>'+
+   '<p class="tip">'+(mov?'照片与动态将合并为一张实况照片。':'将另存为新照片，原片不变。')+summary+'</p>'+
+   '<div class="backup-label">文件备份</div><div class="dialogbuttons">'+copies+'</div>'+
+   (mov?button('saveZip','outline wide','package','导出实况 ZIP · '+size({size:jpg.size+mov.size})):'')+
+   (batch?button('bulk','outline wide','file-archive','批量导出全部 '+photos.length+' 张 · ZIP'):'');
 }
 on('#export',()=>{
  const p=current();if(!p)return;
  job('正在写入并复核元数据',async()=>{
+  if(native)hide('#busy',false);
   const source=finalConfig(p,new Date()),name=safeName(p.name);
   const files=await produce(p,source,name),[jpg,mov]=files;
-  const pack=mov?await B.zip(files,()=>status('正在校验实况文件')):null;
+  const pack=mov&&!native?await B.zip(files,()=>status('正在校验实况文件')):null;
   status('已完成');
   open('导出已就绪','<div class="export-ok"><img src="'+p.url+'" alt=""><div><b class="ell">'+esc(name)+'</b><p>'+esc(source.model)+' · '+source.eq+' mm · ƒ/'+source.f+'</p><p>'+(mov?'实况配对已验证 · JPG + MOV':p.converted?'已转换为高质量 JPEG':'JPEG 压缩图像已保留')+'</p></div>'+icon('circle-check')+'</div>'+
-   (mov?'<div class="dialogbuttons"><button id="saveJpg" class="outline">'+icon('image')+'保存照片 .JPG</button><button id="saveMov" class="outline">'+icon('film')+'保存动态 .MOV</button></div><button id="saveZip" class="primary wide">'+icon('package')+'打包下载 ZIP · '+size(pack)+'</button><p class="tip">单独存储照片和视频可能拆散实况。建议下载 ZIP，解压后用支持实况的工具成对导入。</p>':
+   (native?nativeExport(files):(mov?'<div class="dialogbuttons"><button id="saveJpg" class="outline">'+icon('image')+'保存照片 .JPG</button><button id="saveMov" class="outline">'+icon('film')+'保存动态 .MOV</button></div><button id="saveZip" class="primary wide">'+icon('package')+'打包下载 ZIP · '+size(pack)+'</button><button id="saveLivp" class="outline wide">'+icon('live')+'保存单文件 .livp 实况包</button><p class="tip">.livp 为同名 JPG 和 MOV 的未压缩实况包，需用兼容工具导入。单独存储两个文件可能拆散实况。</p>':
     '<button class="primary wide" id="saveJpg">'+icon(isTouch()?'smartphone':'download')+(isTouch()?'保存到手机相册':'保存照片 .JPG')+'</button><p class="tip">'+(canShare([jpg])?'在系统分享菜单选择「存储图像」。':'当前浏览器会下载 JPG，可在「文件」中打开并存储图像。')+'</p>')+
-   (photos.length>1?'<button id="bulk" class="outline wide">'+icon('files')+'批量导出全部 '+photos.length+' 张 · ZIP</button><p class="tip">按各张当前设置导出。'+(conf().stagger?'按队列逐张增加 1–5 分钟。':'')+(pending.length?pending.length+' 段未绑定的视频不会打包。':'')+'</p>':'')+
-   '<button id="saveHelp" class="flat wide">'+icon('smartphone')+'保存到 iPhone 指南'+icon('chevron-right')+'</button>');
-  on('#saveJpg',()=>save(jpg));
-  if(mov){on('#saveMov',()=>save(mov));on('#saveZip',()=>downloadZip(pack,name,false))}
+   (photos.length>1?'<button id="bulk" class="outline wide">'+icon('files')+'批量导出全部 '+photos.length+' 张 · ZIP</button><p class="tip">按各张当前设置导出。'+(conf().stagger?'按队列逐张增加 1–5 分钟。':'')+(pending.length?pending.length+' 段未绑定的视频不会打包。':'')+'</p>':'')
+   )+'<button id="saveHelp" class="flat wide">'+icon('smartphone')+'保存到 iPhone 指南'+icon('chevron-right')+'</button>');
+  if(native){
+    on('#saveAlbum',()=>saveAlbum(false,files,source));
+    if($('#saveAllAlbum'))on('#saveAllAlbum',()=>saveAlbum(true));
+    on('#saveJpg',()=>backup(()=>jpg));
+    if(mov){
+      on('#saveMov',()=>backup(()=>mov));
+      on('#saveZip',()=>backup(async()=>native.named(await B.zip(files,(i,n)=>status('正在打包 '+i+' / '+n)),name+'.zip')));
+    }
+  }else{
+    on('#saveJpg',()=>save(jpg));
+    if(mov){
+      on('#saveMov',()=>save(mov));on('#saveZip',()=>downloadZip(pack,name,false));
+      on('#saveLivp',()=>download(new File([pack],name+'.livp',{type:'application/octet-stream'})));
+    }
+  }
   if($('#bulk'))on('#bulk',bulk);on('#saveHelp',guide);
  });
 });
 function guide(){
  open('保存到 iPhone 指南','<div class="help">'+
+ (native?
+ '<h3>01　选择原片</h3><p>点「导入照片」多选相册中的实况或普通照片。HEIC 会按原尺寸以 95% 质量转为 JPEG，保留原方向和拍摄信息。也可从文件导入 JPG 与 MOV。</p>'+
+ '<h3>02　调整并保存</h3><p>调整设备、镜头、曝光与地点后点「导出照片」。确认显示 JPG + MOV，再点「一键保存到相册」。首次使用请允许添加照片。在系统「照片」中长按新照片播放实况，上滑查看镜头和位置。批量保存会逐张写入，已成功的照片会保留。</p>'+
+ '<h3>03　备份文件</h3><p>选 ZIP 或单个文件，再在分享菜单中选「存储到文件」。实况建议备份 ZIP，避免拆散。退出后重新打开可能需要重新选择原片。</p>':
+ '<h3>在 iPhone 上一键直存真 LIVE 实况</h3><p>可安装 <a href="https://github.com/ghamarporrahimy-cell/livelens-studio/releases/latest" target="_blank" rel="noopener noreferrer">LiveLens Studio 原生 iOS App（.ipa）</a>。下载后需自签安装，或使用开发者提供的 TestFlight 邀请。网页导出的 .livp 实况包可交给兼容工具导入。</p>'+
  '<h3>01　选择原片</h3><p>普通照片可从相册选取。编辑实况时，请从「文件」同时选择原始 JPG 与 MOV。同名文件会配对，名称不同可点预览下方的链条图标。部分手机相册只交给网页一张静态照片。</p>'+
  '<h3>02　编辑与检查</h3><p>选择设备和镜头，按需修改曝光、地点与时间。点信息图标查看原片。可先应用到全部，再单张微调。JPEG 不重压缩，PNG / WebP 会转成白底 JPEG。当前不支持 HEIC、RAW 和分片视频。</p>'+
  '<h3>03　保存普通照片</h3><p>导出后选「保存到手机相册」，在系统分享菜单点「存储图像」。如果浏览器直接下载文件，在「文件」里打开照片，再点分享与存储图像。打开照片并上滑查看镜头和地图。</p>'+
- '<h3>04　保留实况效果</h3><p>下载 ZIP 并解压，保留同名 JPG 与 MOV。可通过支持 Live Photo 的 PhotoSync Companion 将两个原始文件一起传到 iPhone，或先将两者同时导入 Mac「照片」，确认出现 LIVE，再从「照片」用隔空投送发送实况。单独分享两个文件不保证合并。</p>'+
- '<h3>隐私与兼容</h3><p>原片和输出只在本页内存中处理，关闭或刷新后请重新选择。只有主动在线搜索或载入在线街道图才会请求 OpenStreetMap。地点坐标、设备预设和系统版本可修正，请按实际拍摄信息填写。导出会重建 EXIF，移除作者、说明和备注，原文件始终不变。部分手机视频编码可能只能保存，不能在网页内播放。</p>'+
+ '<h3>04　保留实况效果</h3><p>下载 ZIP 并解压，保留同名 JPG 与 MOV。可通过支持 Live Photo 的 PhotoSync Companion 将两个原始文件一起传到 iPhone，或先将两者同时导入 Mac「照片」，确认出现 LIVE，再从「照片」用隔空投送发送实况。单独分享两个文件不保证合并。</p>')+
+ '<h3>隐私与兼容</h3><p>原片和输出只在本机处理，关闭或刷新后请重新选择。只有主动在线搜索或载入在线街道图才会请求 OpenStreetMap。地点坐标、设备预设和系统版本可修正，请按实际拍摄信息填写。导出会重建 EXIF，移除作者、说明和备注，原文件始终不变。部分手机视频编码可能只能保存，不能在网页内播放。</p>'+
  '<p class="tip">仅编辑有权处理的作品。示例为演示素材，导入自己的文件后自动移除。</p></div><button class="primary wide" id="done">知道了</button>');
  on('#done',close);
 }

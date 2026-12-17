@@ -145,6 +145,9 @@ function exifSegment(original,cfg,id){
 }
 async function editJpeg(file,cfg,id) {
   const bytes=await asBytes(file),j=jpeg(bytes);
+  // A native source is range-backed. Reuse the scan we just parsed instead
+  // of requesting every EXIF/table slice again across the bridge.
+  if(file.assemble)file=new Blob([bytes],{type:'image/jpeg'});
   // Keep ICC, Adobe transforms, tables and every byte from the first SOS through EOI.
   const out=[w(0xffd8),exifSegment(j,cfg,id)];
   for(const {marker,start,end} of j.segments){
@@ -317,7 +320,7 @@ async function editMovie(file,cfg,id,marker) {
   }
   children.push(newMeta(id,cfg));
   push(box('moov',...children));
-  return new Blob(parts,{type:'video/quicktime'});
+  return file.assemble ? file.assemble(parts,'video/quicktime') : new Blob(parts,{type:'video/quicktime'});
 }
 
 
@@ -342,7 +345,8 @@ async function zip(files,notify=()=>{}){
     notify(++i,files.length);
   }
   const end=cat(long(0x06054b50),short(0,0,files.length,files.length),long(dir,offset),short(0));
-  return new Blob([...body,...index,end],{type:'application/zip'});
+  const stream=files.find(f=>f.assemble),parts=[...body,...index,end];
+  return stream ? stream.assemble(parts,'application/zip') : new Blob(parts,{type:'application/zip'});
 }
 root.LiveBinary=Object.freeze({uuid,jpeg,movie,editJpeg,editMovie,zip,asBytes,validId});
 })(globalThis);

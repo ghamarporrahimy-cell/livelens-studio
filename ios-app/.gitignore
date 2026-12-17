@@ -1,0 +1,5 @@
+/WebDist/
+/DerivedData/
+/build/
+*.xcodeproj/
+.DS_Store
