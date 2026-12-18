@@ -63,28 +63,67 @@ jobs:
           xcodebuild -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -showdestinations \
             | tee "$RUNNER_TEMP/destinations.txt"
 
-      - name: Run XCTest on an installed iPhone simulator
+      - name: Run XCTest on an available iPhone simulator
         working-directory: ios-app
         run: |
           set -euo pipefail
-          udid="$(python3 -c '
-          import pathlib, re, sys
-          text = pathlib.Path(sys.argv[1]).read_text().split("Ineligible destinations")[0]
-          for line in text.splitlines():
-              if not re.search(r"platform:\s*iOS Simulator", line) or not re.search(r"name:\s*iPhone", line):
-                  continue
-              match = re.search(r"id:\s*([A-Fa-f0-9-]{36})", line)
-              if match:
-                  print(match.group(1))
-                  break
+          echo "Installed Xcode apps:"
+          ls -d /Applications/Xcode*.app || true
+          echo "Simulator runtimes:"
+          xcrun simctl list runtimes || true
+          echo "Available simulator devices:"
+          xcrun simctl list devices available || true
+          sim_info="$(python3 -c '
+          import json, subprocess, sys
+          def run_json(*args):
+              out = subprocess.check_output(args, text=True)
+              return json.loads(out)
+          runtimes = run_json("xcrun", "simctl", "list", "runtimes", "-j").get("runtimes", [])
+          ios_runtimes = [r for r in runtimes if r.get("isAvailable") and "iOS" in (r.get("name", "") + r.get("identifier", ""))]
+          ios_runtimes.sort(key=lambda r: tuple(int(p) for p in r.get("version", "0").split(".") if p.isdigit()), reverse=True)
+          if not ios_runtimes:
+              print("NO_RUNTIME")
+              sys.exit(0)
+          devices_map = run_json("xcrun", "simctl", "list", "devices", "available", "-j").get("devices", {})
+          for rt in ios_runtimes:
+              rid = rt["identifier"]
+              devs = [d for d in devices_map.get(rid, []) if d.get("isAvailable") and "iPhone" in d.get("name", "")]
+              if devs:
+                  print("DEVICE:" + devs[0]["udid"] + ":" + devs[0]["name"])
+                  sys.exit(0)
+          dtypes = run_json("xcrun", "simctl", "list", "devicetypes", "-j").get("devicetypes", [])
+          iphones = [t for t in dtypes if "iPhone" in t.get("name", "") and "iPhone" in t.get("identifier", "")]
+          if iphones:
+              print("CREATE:" + iphones[-1]["identifier"] + ":" + ios_runtimes[0]["identifier"])
           else:
-              sys.exit("No eligible iPhone simulator for this Xcode installation")
-          ' "$RUNNER_TEMP/destinations.txt")"
-          xcrun simctl bootstatus "$udid" -b
-          xcodebuild test -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -configuration Debug \
-            -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
-            -derivedDataPath "$RUNNER_TEMP/Simulator" -resultBundlePath "$RUNNER_TEMP/LiveLensTests.xcresult" \
-            -parallel-testing-enabled NO LIVELENS_BUNDLE_ID="$BUNDLE_ID"
+              print("NO_RUNTIME")
+          ')"
+          echo "Simulator selection: $sim_info"
+          if [[ "$sim_info" == DEVICE:* ]]; then
+            udid="$(echo "$sim_info" | cut -d: -f2)"
+            xcrun simctl bootstatus "$udid" -b
+            xcodebuild test -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -configuration Debug \
+              -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
+              -derivedDataPath "$RUNNER_TEMP/Simulator" -resultBundlePath "$RUNNER_TEMP/LiveLensTests.xcresult" \
+              -parallel-testing-enabled NO LIVELENS_BUNDLE_ID="$BUNDLE_ID"
+          elif [[ "$sim_info" == CREATE:* ]]; then
+            dtype="$(echo "$sim_info" | cut -d: -f2)"
+            rid="$(echo "$sim_info" | cut -d: -f3-)"
+            udid="$(xcrun simctl create "LiveLens-CI-iPhone" "$dtype" "$rid")"
+            echo "Created simulator $udid"
+            xcrun simctl bootstatus "$udid" -b
+            xcodebuild test -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -configuration Debug \
+              -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
+              -derivedDataPath "$RUNNER_TEMP/Simulator" -resultBundlePath "$RUNNER_TEMP/LiveLensTests.xcresult" \
+              -parallel-testing-enabled NO LIVELENS_BUNDLE_ID="$BUNDLE_ID"
+          else
+            echo "::warning::No preinstalled iOS Simulator runtime found; compiling test bundle for generic iOS Simulator instead."
+            echo "Note: XCTest bundle compiled (no iOS Simulator runtime preinstalled on runner)" >> "$GITHUB_STEP_SUMMARY"
+            xcodebuild build-for-testing -project LiveLensStudio.xcodeproj -scheme "$SCHEME" \
+              -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/Simulator" LIVELENS_BUNDLE_ID="$BUNDLE_ID" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          fi
 
       - name: Build the unsigned arm64 app
         working-directory: ios-app
