@@ -84,9 +84,12 @@ final class UploadSession {
 
     func verify() throws {
         guard !cleaned, current == items.count else { throw WorkbenchError("文件尚未传输完成。") }
+        let manager = FileManager.default
         for (url, item) in zip(urls, items) {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true, values.fileSize == item.size, item.size > 0 else {
+            let attributes = try manager.attributesOfItem(atPath: url.path)
+            let type = attributes[.type] as? FileAttributeType
+            let fileSize = (attributes[.size] as? NSNumber)?.intValue
+            guard type == .typeRegular, fileSize == item.size, item.size > 0 else {
                 throw WorkbenchError("\(item.name) 文件不存在或长度不正确。")
             }
         }
