@@ -1,0 +1,159 @@
+name: LiveLens Studio iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ios-app/**"
+      - "dist/**"
+      - ".github/workflows/build-ios-ipa.yml"
+      - "*.html"
+      - "*.js"
+      - "*.css"
+      - "*.svg"
+      - "*.webp"
+      - "*.png"
+      - "vendor/**"
+      - "assets/**"
+      - "fonts/**"
+      - "images/**"
+      - ".nojekyll"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: livelens-ios-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUNDLE_ID: io.github.ghamarporrahimy.livelens
+  SCHEME: LiveLensStudio
+  IPA: LiveLensStudio-iOS.ipa
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Stage the static workbench
+        run: |
+          set -euo pipefail
+          python3 ios-app/sync-web.py
+          test -s ios-app/WebDist/index.html
+          test -s ios-app/WebDist/native.js
+          plutil -lint ios-app/Resources/Info.plist
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        working-directory: ios-app
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          xcodegen generate --spec project.yml
+          test -s LiveLensStudio.xcodeproj/project.pbxproj
+          xcodebuild -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -showdestinations \
+            | tee "$RUNNER_TEMP/destinations.txt"
+
+      - name: Run XCTest on an installed iPhone simulator
+        working-directory: ios-app
+        run: |
+          set -euo pipefail
+          udid="$(python3 -c '
+          import pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text().split("Ineligible destinations")[0]
+          for line in text.splitlines():
+              if not re.search(r"platform:\s*iOS Simulator", line) or not re.search(r"name:\s*iPhone", line):
+                  continue
+              match = re.search(r"id:\s*([A-Fa-f0-9-]{36})", line)
+              if match:
+                  print(match.group(1))
+                  break
+          else:
+              sys.exit("No eligible iPhone simulator for this Xcode installation")
+          ' "$RUNNER_TEMP/destinations.txt")"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test -project LiveLensStudio.xcodeproj -scheme "$SCHEME" -configuration Debug \
+            -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
+            -derivedDataPath "$RUNNER_TEMP/Simulator" -resultBundlePath "$RUNNER_TEMP/LiveLensTests.xcresult" \
+            -parallel-testing-enabled NO LIVELENS_BUNDLE_ID="$BUNDLE_ID"
+
+      - name: Build the unsigned arm64 app
+        working-directory: ios-app
+        run: |
+          set -euo pipefail
+          xcodebuild build -project LiveLensStudio.xcodeproj -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Device" LIVELENS_BUNDLE_ID="$BUNDLE_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package and verify Payload
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Device/Build/Products/Release-iphoneos/LiveLensStudio.app"
+          test -x "$app/LiveLensStudio"
+          test -s "$app/WebDist/index.html"
+          test -s "$app/WebDist/native.js"
+          test -s "$app/Assets.car"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = "$BUNDLE_ID"
+          xcrun lipo "$app/LiveLensStudio" -verify_arch arm64
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$app" "$RUNNER_TEMP/package/Payload/LiveLensStudio.app"
+          (cd "$RUNNER_TEMP/package" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/$IPA" Payload)
+          unzip -tq "$IPA"
+          unzip -Z1 "$IPA" > "$RUNNER_TEMP/ipa-entries.txt"
+          for item in LiveLensStudio WebDist/index.html WebDist/native.js Info.plist Assets.car; do
+            grep -Fx "Payload/LiveLensStudio.app/$item" "$RUNNER_TEMP/ipa-entries.txt"
+          done
+          shasum -a 256 "$IPA" > "$IPA.sha256"
+          cat "$IPA.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: LiveLensStudio-iOS
+          path: |
+            LiveLensStudio-iOS.ipa
+            LiveLensStudio-iOS.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish a versioned release on main
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v1.0-ios.${GITHUB_RUN_NUMBER}"
+          title="LiveLens Studio iOS · 1.0 (${GITHUB_RUN_NUMBER})"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$IPA"
+          notes="$RUNNER_TEMP/release.md"
+          {
+            echo "[下载 $IPA]($url) · iPhone · iOS 16.0 及以上 · 未签名"
+            echo
+            echo "请在电脑上通过 Sideloadly 或爱思助手自行签名安装。已配置 AltStore 或 SideStore 的用户也可通过其导入 IPA。"
+            echo "TestFlight 需由开发者使用自己的团队和 Bundle ID 重新归档、签名并上传至 App Store Connect。"
+            echo
+            echo "[安装与续签步骤](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/iOS安装说明.md)"
+            echo
+            echo "源码版本 $GITHUB_SHA"
+          } > "$notes"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$IPA" "$IPA.sha256" --clobber
+            gh release edit "$tag" --title "$title" --notes-file "$notes" --latest
+          else
+            gh release create "$tag" "$IPA" "$IPA.sha256" --target "$GITHUB_SHA" \
+              --title "$title" --notes-file "$notes" --latest
+          fi
+          gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          grep -Fx "$IPA" "$RUNNER_TEMP/assets.txt"
+          echo "[下载 IPA]($url)" >> "$GITHUB_STEP_SUMMARY"
