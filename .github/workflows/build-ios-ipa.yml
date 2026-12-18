@@ -2,6 +2,17 @@ name: LiveLens Studio iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26-intel
+          - macos-26
   push:
     branches: [main]
     paths:
@@ -34,7 +45,7 @@ env:
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     defaults:
       run:
